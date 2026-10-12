@@ -326,6 +326,12 @@ class TestTestbenchObjectMetadata(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         generation = json.loads(response.data).get("generation")
 
+        response = self.client.get(
+            "/storage/v1/b/sd-bucket-name/o/fox.txt?softDeleted=false"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data).get("generation"), generation)
+
         response = self.client.delete("/storage/v1/b/sd-bucket-name/o/fox.txt")
         self.assertEqual(response.status_code, 200)
 
