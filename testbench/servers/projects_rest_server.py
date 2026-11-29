@@ -32,6 +32,10 @@ def get_projects_app(db):
     projects.register_error_handler(Exception, testbench.error.RestException.handler)
 
     @projects.before_request
+    def validate_content_type():
+        testbench.common.validate_json_content_type(flask.request)
+
+    @projects.before_request
     def handle_gzip_compressed_request():
         return testbench.common.handle_gzip_request(flask.request)
 

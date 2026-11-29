@@ -34,6 +34,7 @@ from google.protobuf import timestamp_pb2
 from grpc import StatusCode
 from requests_toolbelt import MultipartDecoder
 from requests_toolbelt.multipart.decoder import ImproperBodyPartContentException
+from werkzeug.wsgi import get_host
 
 import testbench
 from google.storage.v2 import storage_pb2
@@ -1212,6 +1213,72 @@ def consume_expect_redirect_token(db, context, method, routing_token):
     if expected in params.get("routing_token", []) or expected == routing_token:
         test_id = get_retry_test_id_from_context(context)
         db.dequeue_next_instruction(test_id, method)
+
+
+_ALLOWED_SEC_FETCH_SITES = frozenset({"same-origin", "none"})
+_DISALLOWED_JSON_CONTENT_TYPES = frozenset(
+    {
+        "text/plain",
+        "application/x-www-form-urlencoded",
+        "multipart/form-data",
+    }
+)
+
+
+def _is_allowed_request_origin(environ):
+    """Return whether Origin and Sec-Fetch-Site headers match the server origin."""
+    sec_fetch_site = environ.get("HTTP_SEC_FETCH_SITE", "").strip().lower()
+    if sec_fetch_site and sec_fetch_site not in _ALLOWED_SEC_FETCH_SITES:
+        return False
+
+    origin = environ.get("HTTP_ORIGIN", "").strip()
+    if not origin:
+        return True
+
+    host = get_host(environ)
+    if not host:
+        return False
+    request_origin = f"{environ['wsgi.url_scheme']}://{host}"
+    return origin.lower() == request_origin.lower()
+
+
+class RequestOriginMiddleware:
+    """WSGI middleware enforcing same-origin request headers."""
+
+    def __init__(self, app):
+        """Initialize the middleware wrapping the target WSGI app."""
+        self._app = app
+
+    def __call__(self, environ, start_response):
+        if not _is_allowed_request_origin(environ):
+            body = json.dumps(
+                {"error": {"code": 403, "message": "Forbidden request origin"}}
+            ).encode("utf-8")
+            start_response(
+                "403 Forbidden",
+                [
+                    ("Content-Type", "application/json"),
+                    ("Content-Length", str(len(body))),
+                ],
+            )
+            if environ.get("REQUEST_METHOD") == "HEAD":
+                return [b""]
+            return [body]
+        return self._app(environ, start_response)
+
+
+def validate_json_content_type(request):
+    """Reject form and plain-text Content-Types on non-empty JSON POST endpoints."""
+    if request.method == "POST" and request.mimetype in _DISALLOWED_JSON_CONTENT_TYPES:
+        has_body = (
+            request.content_length > 0
+            if request.content_length is not None
+            else bool(request.get_data())
+        )
+        if has_body:
+            raise testbench.error.RestException(
+                "Unsupported Content-Type for JSON endpoint", 415
+            )
 
 
 def handle_gzip_request(request):

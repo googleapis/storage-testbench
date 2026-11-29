@@ -20,12 +20,18 @@ import json
 
 import flask
 
+import testbench.common
 import testbench.error
 
 _IAM_HANDLER_PATH = "/iamapi"
 _iam = flask.Flask(__name__)
 _iam.debug = False
 _iam.register_error_handler(Exception, testbench.error.RestException.handler)
+
+
+@_iam.before_request
+def validate_content_type():
+    testbench.common.validate_json_content_type(flask.request)
 
 
 @_iam.before_request

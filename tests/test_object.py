@@ -1039,6 +1039,80 @@ class TestObject(unittest.TestCase):
         self.assertEqual(response.data, b"How vexingly quick daft zebras jump!")
         mock_sleep.assert_called_once_with(10)
 
+    def test_rest_media_response_headers(self):
+        boundary, payload = format_multipart_upload(
+            {
+                "name": "page.html",
+                "contentType": "text/html",
+                "contentDisposition": 'inline; filename="page.html"',
+            },
+            media="<p>hello</p>",
+            content_type="text/html",
+        )
+        upload_request = testbench.common.FakeRequest(
+            args={},
+            headers={"content-type": "multipart/related; boundary=" + boundary},
+            data=payload.encode("utf-8"),
+            environ={},
+        )
+        blob, _ = gcs.object.Object.init_multipart(upload_request, self.bucket.metadata)
+
+        cases = [
+            ("full", {}, "text/html", 200, "text/html"),
+            ("range", {"range": "bytes=0-2"}, "text/html", 206, "text/html"),
+            (
+                "retry-instruction",
+                {
+                    "x-goog-testbench-instructions": "return-503-after-256K/retry-3",
+                    "range": "bytes=2-",
+                },
+                "text/html",
+                200,
+                "text/html",
+            ),
+            (
+                "retry-instruction-empty-content-type",
+                {
+                    "x-goog-testbench-instructions": "return-503-after-256K/retry-3",
+                    "range": "bytes=2-",
+                },
+                "",
+                200,
+                "application/octet-stream",
+            ),
+        ]
+        for (
+            label,
+            req_headers,
+            metadata_content_type,
+            expected_status,
+            expected_content_type,
+        ) in cases:
+            with self.subTest(case=label):
+                blob.metadata.content_type = metadata_content_type
+                request = Request(
+                    create_environ(
+                        base_url="http://localhost:8080",
+                        headers=req_headers,
+                    )
+                )
+                response = blob.rest_media(request)
+                self.assertEqual(response.status_code, expected_status)
+                self.assertEqual(
+                    response.headers.get("Content-Security-Policy"),
+                    "default-src 'none'; sandbox",
+                )
+                self.assertEqual(
+                    response.headers.get("X-Content-Type-Options"), "nosniff"
+                )
+                self.assertEqual(
+                    response.headers.get("Content-Type"), expected_content_type
+                )
+                self.assertEqual(
+                    response.headers.get("Content-Disposition"),
+                    'inline; filename="page.html"',
+                )
+
     def _assert_valid_custom_context_value(self, blob, key, expected_value):
         self.assertIn(key, blob.metadata.contexts.custom)
         self.assertEqual(blob.metadata.contexts.custom[key].value, expected_value)

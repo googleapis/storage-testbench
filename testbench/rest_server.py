@@ -134,6 +134,7 @@ def list_retry_tests():
 
 @root.route("/retry_test", methods=["POST"])
 def create_retry_test():
+    testbench.common.validate_json_content_type(flask.request)
     payload = json.loads(flask.request.data)
     test_instruction_set = payload.get("instructions", None)
     if not test_instruction_set:
@@ -222,6 +223,11 @@ GCS_HANDLER_PATH = "/storage/v1"
 gcs = flask.Flask(__name__)
 gcs.debug = False
 gcs.register_error_handler(Exception, testbench.error.RestException.handler)
+
+
+@gcs.before_request
+def validate_content_type():
+    testbench.common.validate_json_content_type(flask.request)
 
 
 @gcs.before_request
@@ -1292,16 +1298,18 @@ def delete_resumable_upload(bucket_name):
 server = flask.Flask(__name__)
 server.debug = False
 server.register_error_handler(Exception, testbench.error.RestException.handler)
-server.wsgi_app = DispatcherMiddleware(
-    root,
-    {
-        "/httpbin": echo.app(),
-        GCS_HANDLER_PATH: gcs,
-        DOWNLOAD_HANDLER_PATH: download,
-        UPLOAD_HANDLER_PATH: upload,
-        PROJECTS_HANDLER_PATH: projects_app,
-        IAM_HANDLER_PATH: iam_app,
-    },
+server.wsgi_app = testbench.common.RequestOriginMiddleware(
+    DispatcherMiddleware(
+        root,
+        {
+            "/httpbin": echo.app(),
+            GCS_HANDLER_PATH: gcs,
+            DOWNLOAD_HANDLER_PATH: download,
+            UPLOAD_HANDLER_PATH: upload,
+            PROJECTS_HANDLER_PATH: projects_app,
+            IAM_HANDLER_PATH: iam_app,
+        },
+    )
 )
 
 

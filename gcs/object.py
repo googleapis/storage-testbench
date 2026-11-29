@@ -516,7 +516,15 @@ class Object:
         if range_header is not None and begin >= length:
             testbench.error.range_not_satisfiable()
 
-        headers = {}
+        headers = {
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "X-Content-Type-Options": "nosniff",
+            # GCS json defaults to application/octet-stream if the object
+            # doesn't specify its content-type
+            "Content-Type": self.metadata.content_type or "application/octet-stream",
+        }
+        if self.metadata.content_disposition:
+            headers["Content-Disposition"] = self.metadata.content_disposition
         content_range = "bytes %d-%d/%d" % (begin, end - 1, length)
 
         instructions = testbench.common.extract_instruction(request, None)
@@ -630,13 +638,6 @@ class Object:
         headers["x-goog-metageneration"] = self.metadata.metageneration
         headers["x-goog-storage-class"] = self.metadata.storage_class
 
-        if self.metadata.content_type:
-            headers["Content-Type"] = self.metadata.content_type
-        else:
-            # GCS json defaults to application/octet-stream if the object
-            # doesn't specify its content-type
-            headers["Content-Type"] = "application/octet-stream"
-
         headers["x-goog-stored-content-length"] = self.metadata.size
         headers["Content-Length"] = len(response_payload)
 
@@ -646,9 +647,6 @@ class Object:
             # if we are NOT applying "decompressive transcoding" we can add this header
             if not is_decompressive_transcode:
                 headers["Content-Encoding"] = self.metadata.content_encoding
-
-        if self.metadata.content_disposition:
-            headers["Content-Disposition"] = self.metadata.content_disposition
 
         # Return status code 206 if a valid range request header is included.
         if range_header and not is_decompressive_transcode:
