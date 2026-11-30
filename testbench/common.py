@@ -15,7 +15,6 @@
 """Common utils"""
 
 import base64
-import gzip
 import io
 import json
 import platform
@@ -26,6 +25,7 @@ import struct
 import time
 import types
 import urllib.parse
+import zlib
 from functools import wraps
 
 import flask
@@ -34,6 +34,7 @@ from google.protobuf import timestamp_pb2
 from grpc import StatusCode
 from requests_toolbelt import MultipartDecoder
 from requests_toolbelt.multipart.decoder import ImproperBodyPartContentException
+from werkzeug.wsgi import get_host
 
 import testbench
 from google.storage.v2 import storage_pb2
@@ -1214,6 +1215,85 @@ def consume_expect_redirect_token(db, context, method, routing_token):
         db.dequeue_next_instruction(test_id, method)
 
 
+_ALLOWED_SEC_FETCH_SITES = frozenset({"same-origin", "none"})
+
+
+def _is_allowed_request_origin(environ):
+    """Return whether browser Origin and Sec-Fetch-Site headers match this server."""
+    sec_fetch_site = environ.get("HTTP_SEC_FETCH_SITE", "").strip().lower()
+    if sec_fetch_site and sec_fetch_site not in _ALLOWED_SEC_FETCH_SITES:
+        return False
+
+    origin = environ.get("HTTP_ORIGIN", "").strip()
+    if not origin:
+        return True
+
+    host = get_host(environ)
+    if not host:
+        return False
+    request_origin = f"{environ['wsgi.url_scheme']}://{host}"
+    return origin.lower() == request_origin.lower()
+
+
+class RequestOriginMiddleware:
+    """WSGI middleware rejecting cross-site browser requests."""
+
+    def __init__(self, app):
+        self._app = app
+
+    def __call__(self, environ, start_response):
+        if not _is_allowed_request_origin(environ):
+            body = json.dumps(
+                {"error": {"code": 403, "message": "Forbidden request origin"}}
+            ).encode("utf-8")
+            start_response(
+                "403 Forbidden",
+                [
+                    ("Content-Type", "application/json"),
+                    ("Content-Length", str(len(body))),
+                ],
+            )
+            if environ.get("REQUEST_METHOD") == "HEAD":
+                return [b""]
+            return [body]
+        return self._app(environ, start_response)
+
+
+MAX_GZIP_DECOMPRESSED_BYTES = 128 * 1024 * 1024
+
+
+def decompress_gzip_bounded(data, max_bytes=None):
+    """Decompress gzip data while enforcing a maximum decompressed output size."""
+    if max_bytes is None:
+        max_bytes = MAX_GZIP_DECOMPRESSED_BYTES
+    if not data:
+        return b""
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    chunks = []
+    total = 0
+    remaining = data
+    while remaining:
+        out = decompressor.decompress(remaining, max_bytes - total + 1)
+        total += len(out)
+        if total > max_bytes:
+            raise testbench.error.RestException(
+                f"Decompressed payload exceeds maximum allowed size of {max_bytes} bytes",
+                413,
+            )
+        chunks.append(out)
+        if decompressor.eof:
+            remaining = decompressor.unused_data
+            if remaining:
+                decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        else:
+            remaining = decompressor.unconsumed_tail
+    if not decompressor.eof:
+        raise EOFError(
+            "Compressed file ended before the end-of-stream marker was reached"
+        )
+    return b"".join(chunks)
+
+
 def handle_gzip_request(request):
     """
     Handle gzip compressed JSON payloads when Content-Encoding: gzip is present on metadata requests.
@@ -1223,7 +1303,7 @@ def handle_gzip_request(request):
         request.headers.get("Content-Encoding", None) == "gzip"
         and request.args.get("contentEncoding", None) != "gzip"
     ):
-        request.data = gzip.decompress(request.data)
+        request.data = decompress_gzip_bounded(request.data)
         request.environ["wsgi.input"] = io.BytesIO(request.data)
 
 
