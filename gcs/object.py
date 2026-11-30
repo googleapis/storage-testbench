@@ -518,7 +518,7 @@ class Object:
             testbench.error.range_not_satisfiable()
 
         headers = {
-            "Content-Security-Policy": "sandbox",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
             "X-Content-Type-Options": "nosniff",
         }
         content_range = "bytes %d-%d/%d" % (begin, end - 1, length)

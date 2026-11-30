@@ -1390,6 +1390,53 @@ class TestCommonUtils(unittest.TestCase):
         self.assertEqual(rest.exception.code, 413)
         self.assertIn("exceeds maximum allowed size", rest.exception.msg)
 
+    def test_request_origin_middleware(self):
+        def ok_app(environ, start_response):
+            start_response("200 OK", [("Content-Type", "text/plain")])
+            return [b"ok"]
+
+        middleware = testbench.common.RequestOriginMiddleware(ok_app)
+
+        def call(headers=None, method="POST"):
+            status_holder = {}
+
+            def start_response(status, resp_headers):
+                status_holder["status"] = status
+
+            env = create_environ(
+                base_url="http://localhost:9000",
+                method=method,
+                headers=headers or {},
+            )
+            body = b"".join(middleware(env, start_response))
+            return status_holder["status"], body
+
+        # Non-browser requests without Origin/Sec-Fetch-Site are allowed.
+        status, body = call()
+        self.assertEqual(status, "200 OK")
+        self.assertEqual(body, b"ok")
+
+        # Same-origin browser requests are allowed.
+        status, _ = call(
+            headers={"Origin": "http://localhost:9000", "Sec-Fetch-Site": "same-origin"}
+        )
+        self.assertEqual(status, "200 OK")
+
+        # Cross-site Sec-Fetch-Site is rejected.
+        status, body = call(headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(status, "403 Forbidden")
+        self.assertIn(b"Forbidden request origin", body)
+
+        # Mismatched Origin is rejected.
+        status, body = call(headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, "403 Forbidden")
+        self.assertIn(b"Forbidden request origin", body)
+
+        # HEAD request on forbidden origin returns empty body.
+        status, body = call(headers={"Origin": "https://evil.example"}, method="HEAD")
+        self.assertEqual(status, "403 Forbidden")
+        self.assertEqual(body, b"")
+
 
 if __name__ == "__main__":
     unittest.main()

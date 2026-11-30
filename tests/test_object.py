@@ -1078,7 +1078,10 @@ class TestObject(unittest.TestCase):
         response = blob.rest_media(download_req)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers.get("Content-Type"), "text/html")
-        self.assertEqual(response.headers.get("Content-Security-Policy"), "sandbox")
+        self.assertEqual(
+            response.headers.get("Content-Security-Policy"),
+            "default-src 'none'; sandbox",
+        )
         self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
 
     def test_rest_media_bounded_gzip_transcode(self):

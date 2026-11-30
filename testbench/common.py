@@ -34,6 +34,7 @@ from google.protobuf import timestamp_pb2
 from grpc import StatusCode
 from requests_toolbelt import MultipartDecoder
 from requests_toolbelt.multipart.decoder import ImproperBodyPartContentException
+from werkzeug.wsgi import get_host
 
 import testbench
 from google.storage.v2 import storage_pb2
@@ -1212,6 +1213,50 @@ def consume_expect_redirect_token(db, context, method, routing_token):
     if expected in params.get("routing_token", []) or expected == routing_token:
         test_id = get_retry_test_id_from_context(context)
         db.dequeue_next_instruction(test_id, method)
+
+
+_ALLOWED_SEC_FETCH_SITES = frozenset({"same-origin", "none"})
+
+
+def _is_allowed_request_origin(environ):
+    """Return whether browser Origin and Sec-Fetch-Site headers match this server."""
+    sec_fetch_site = environ.get("HTTP_SEC_FETCH_SITE", "").strip().lower()
+    if sec_fetch_site and sec_fetch_site not in _ALLOWED_SEC_FETCH_SITES:
+        return False
+
+    origin = environ.get("HTTP_ORIGIN", "").strip()
+    if not origin:
+        return True
+
+    host = get_host(environ)
+    if not host:
+        return False
+    request_origin = f"{environ['wsgi.url_scheme']}://{host}"
+    return origin.lower() == request_origin.lower()
+
+
+class RequestOriginMiddleware:
+    """WSGI middleware rejecting cross-site browser requests."""
+
+    def __init__(self, app):
+        self._app = app
+
+    def __call__(self, environ, start_response):
+        if not _is_allowed_request_origin(environ):
+            body = json.dumps(
+                {"error": {"code": 403, "message": "Forbidden request origin"}}
+            ).encode("utf-8")
+            start_response(
+                "403 Forbidden",
+                [
+                    ("Content-Type", "application/json"),
+                    ("Content-Length", str(len(body))),
+                ],
+            )
+            if environ.get("REQUEST_METHOD") == "HEAD":
+                return [b""]
+            return [body]
+        return self._app(environ, start_response)
 
 
 MAX_GZIP_DECOMPRESSED_BYTES = 128 * 1024 * 1024
