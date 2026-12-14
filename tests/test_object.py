@@ -160,6 +160,28 @@ class TestObject(unittest.TestCase):
         self.assertEqual(blob.metadata.metadata["key"], "value")
         self.assertEqual(blob.metadata.content_type, "image/jpeg")
 
+    def test_init_multipart_media_without_content_type(self):
+        boundary = "foo_bar_baz"
+        for resource, expected in [
+            ({"name": "object"}, ""),
+            ({"name": "object", "contentType": "text/plain"}, "text/plain"),
+        ]:
+            payload = (
+                "--%s\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n%s\r\n"
+                "--%s\r\n\r\n123456789\r\n--%s--\r\n"
+                % (boundary, json.dumps(resource), boundary, boundary)
+            )
+            request = testbench.common.FakeRequest(
+                args={},
+                headers={"content-type": "multipart/related; boundary=" + boundary},
+                data=payload.encode("utf-8"),
+                environ={},
+            )
+            blob, _ = gcs.object.Object.init_multipart(request, self.bucket.metadata)
+            self.assertEqual(blob.metadata.name, "object")
+            self.assertEqual(blob.media, b"123456789")
+            self.assertEqual(blob.metadata.content_type, expected)
+
     def test_object_context_lifecycle(self):
         # 1. Initialization (Multipart)
         media_content = "A journey of a thousand miles begins with a single step."

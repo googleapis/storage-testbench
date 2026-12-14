@@ -1010,6 +1010,17 @@ class TestCommonUtils(unittest.TestCase):
             b"\xa7#\x95\xec\xd5c\xe9\x90\xa8\xe2\xa89\xadF\xcc\x97\x12\xad\xf6\x9e\r\n\xf1Mhj\xf4W\x9f\x92T\xe3,\tm.\x1e\x04\xd0",
         )
 
+        # The media part may omit its Content-Type header
+        request = testbench.common.FakeRequest(
+            headers={"content-type": "multipart/related; boundary=foo_bar_baz"},
+            data=b'--foo_bar_baz\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{"name": "myObject"}\r\n--foo_bar_baz\r\n\r\n123456789\r\n--foo_bar_baz--\r\n',
+            environ={},
+        )
+        metadata, media_header, media = testbench.common.parse_multipart(request)
+        self.assertDictEqual(metadata, {"name": "myObject"})
+        self.assertDictEqual(media_header, {})
+        self.assertEqual(media, b"123456789")
+
         # Test incorrect multipart body
         request = testbench.common.FakeRequest(
             headers={"content-type": "multipart/related; boundary=1VvZTD07ltUtqMHg"},

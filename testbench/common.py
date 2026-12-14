@@ -313,9 +313,13 @@ def parse_multipart(request):
     metadata = json.loads(resource)
     content_type_key = "content-type".encode("utf-8")
     headers = decoder.parts[1].headers
-    content_type = {"content-type": headers[content_type_key].decode("utf-8")}
+    # The media part may omit its Content-Type header, GCS accepts that and
+    # falls back to the metadata (or its default content type).
+    media_headers = {}
+    if content_type_key in headers:
+        media_headers["content-type"] = headers[content_type_key].decode("utf-8")
     media = decoder.parts[1].content
-    return metadata, content_type, media
+    return metadata, media_headers, media
 
 
 def extract_media(request):
