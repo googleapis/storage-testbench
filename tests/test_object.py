@@ -873,6 +873,9 @@ class TestObject(unittest.TestCase):
         with self.assertRaises(testbench.error.RestException) as rest:
             response = blob.rest_media(request)
         self.assertEqual(rest.exception.code, 416)
+        self.assertEqual(
+            rest.exception.headers.get("Content-Range"), "bytes */%d" % len(blob.media)
+        )
 
     def test_rest_media_instructions(self):
         boundary, payload = format_multipart_upload(
