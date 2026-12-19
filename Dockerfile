@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-FROM python:3.12@sha256:9e615ab2a4e8c67f9638fa93002ac364647c2c2c1b66925ef3f8832fda354cd9
+FROM python:3.12@sha256:0cf1112e449255d06c615e7010c9a349e703ef06c356ad1c8d8831395117afb5
 
 EXPOSE 9000
 ENV STORAGE_TESTBENCH_HOST=0.0.0.0
