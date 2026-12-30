@@ -544,12 +544,14 @@ def bucket_lock_retention_policy(bucket_name):
 @retry_test(method="storage.objects.list")
 def object_list(bucket_name):
     db.insert_test_bucket()
-    items, prefixes = db.list_object(flask.request, bucket_name, None)
+    items, prefixes, token = db.list_object_page(flask.request, bucket_name, None)
     response = {
         "kind": "storage#objects",
         "items": [gcs_type.object.Object.rest(blob) for blob in items],
         "prefixes": prefixes,
     }
+    if token:
+        response["nextPageToken"] = token
     fields = flask.request.args.get("fields", None)
     return testbench.common.filter_response_rest(response, None, fields)
 

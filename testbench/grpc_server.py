@@ -1439,8 +1439,12 @@ class StorageServicer(storage_pb2_grpc.StorageServicer):
 
     @retry_test(method="storage.objects.list")
     def ListObjects(self, request, context):
-        items, prefixes = self.db.list_object(request, request.parent, context)
-        return storage_pb2.ListObjectsResponse(objects=items, prefixes=prefixes)
+        items, prefixes, token = self.db.list_object_page(
+            request, request.parent, context
+        )
+        return storage_pb2.ListObjectsResponse(
+            objects=items, prefixes=prefixes, next_page_token=token
+        )
 
     @retry_test(method="storage.objects.rewrite")
     def RewriteObject(self, request, context):

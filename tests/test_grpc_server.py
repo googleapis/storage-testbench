@@ -1758,6 +1758,62 @@ class TestGrpc(unittest.TestCase):
         response_names = [o.name for o in response.objects]
         self.assertEqual(response_names, ["a/test-0", "a/test-1"])
 
+    def test_list_objects_pagination_with_versions(self):
+        for generation in [2, 1]:
+            request = testbench.common.FakeRequest(
+                args={"name": "object"}, data=b"data", headers={}, environ={}
+            )
+            blob, _ = gcs.object.Object.init_media(request, self.bucket.metadata)
+            blob.metadata.generation = generation
+            self.db.insert_object("bucket-name", blob, None)
+
+        request = storage_pb2.ListObjectsRequest(
+            parent="projects/_/buckets/bucket-name", versions=True, page_size=1
+        )
+        first = self.grpc.ListObjects(request, self.mock_context())
+        self.assertEqual([obj.generation for obj in first.objects], [1])
+        self.assertTrue(first.next_page_token)
+
+        request.page_token = first.next_page_token
+        last = self.grpc.ListObjects(request, self.mock_context())
+        self.assertEqual([obj.generation for obj in last.objects], [2])
+        self.assertFalse(last.next_page_token)
+
+    def test_list_objects_page_limit(self):
+        items = [storage_pb2.Object(name=f"{i:04d}") for i in range(1001)]
+        with unittest.mock.patch.object(
+            self.db, "list_object", return_value=(items, [])
+        ):
+            for size in [0, 1001]:
+                request = storage_pb2.ListObjectsRequest(
+                    parent="projects/_/buckets/bucket-name", page_size=size
+                )
+                first = self.grpc.ListObjects(request, self.mock_context())
+                self.assertEqual(len(first.objects), 1000)
+                self.assertTrue(first.next_page_token)
+                request.page_token = first.next_page_token
+                last = self.grpc.ListObjects(request, self.mock_context())
+                self.assertEqual(list(last.objects), items[-1:])
+                self.assertFalse(last.next_page_token)
+
+    def test_list_objects_invalid_pagination(self):
+        for options in [
+            {"page_size": -1},
+            {"page_token": "!"},
+            {"page_token": base64.urlsafe_b64encode(b"1:").decode()},
+        ]:
+            with self.subTest(options=options):
+                context = self.mock_context()
+                context.abort.side_effect = grpc.RpcError()
+                request = storage_pb2.ListObjectsRequest(
+                    parent="projects/_/buckets/bucket-name", **options
+                )
+                with self.assertRaises(grpc.RpcError):
+                    self.grpc.ListObjects(request, context)
+                context.abort.assert_called_once_with(
+                    grpc.StatusCode.INVALID_ARGUMENT, unittest.mock.ANY
+                )
+
     def test_list_objects_offsets(self):
         names = [
             "a/a/test-0",
