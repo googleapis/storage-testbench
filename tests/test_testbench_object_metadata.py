@@ -248,6 +248,36 @@ class TestTestbenchObjectMetadata(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_list_objects_pagination(self):
+        self.client.post("/storage/v1/b", data=json.dumps({"name": "bucket-name"}))
+        for name in ["a/z", "a/b/two", "a/b/one", "a/a", "other"]:
+            response = self.client.put("/bucket-name/" + name, data=b"data")
+            self.assertEqual(response.status_code, 200)
+
+        path = "/storage/v1/b/bucket-name/o"
+        query = {"prefix": "a/", "delimiter": "/", "maxResults": 2}
+        first = self.client.get(path, query_string=query).get_json()
+        self.assertEqual([item["name"] for item in first["items"]], ["a/a"])
+        self.assertEqual(first["prefixes"], ["a/b/"])
+        self.assertTrue(first["nextPageToken"])
+
+        # Inserting an earlier object must not shift the next page.
+        self.client.put("/bucket-name/a/0", data=b"data")
+        query["pageToken"] = first["nextPageToken"]
+        last = self.client.get(path, query_string=query).get_json()
+        self.assertEqual([item["name"] for item in last["items"]], ["a/z"])
+        self.assertEqual(last["prefixes"], [])
+        self.assertNotIn("nextPageToken", last)
+
+    def test_list_objects_invalid_pagination(self):
+        self.client.post("/storage/v1/b", data=json.dumps({"name": "bucket-name"}))
+        for query in [{"maxResults": -1}, {"maxResults": "bad"}, {"pageToken": "!"}]:
+            with self.subTest(query=query):
+                response = self.client.get(
+                    "/storage/v1/b/bucket-name/o", query_string=query
+                )
+                self.assertEqual(response.status_code, 400)
+
     def test_list_with_soft_deleted(self):
         response = self.client.post(
             "/storage/v1/b", data=json.dumps({"name": "bucket-name"})

@@ -12,9 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import base64
 import collections
 import copy
 import datetime
+import heapq
+import itertools
 import json
 import os
 import pathlib
@@ -392,8 +395,54 @@ class Database:
                     ):
                         continue
                 items.append(obj.metadata)
-            items.sort(key=lambda item: item.name)
+            items.sort(key=lambda item: (item.name, item.generation))
             return items, sorted(list(prefixes))
+
+    def list_object_page(self, request, bucket_name, context):
+        if context is None:
+            size = request.args.get("maxResults", "0")
+            if not size.isdecimal() or len(size) > 10 or int(size) > 2**32 - 1:
+                testbench.error.invalid("maxResults", context)
+            size = int(size)
+            token = request.args.get("pageToken")
+        else:
+            size = request.page_size
+            if size < 0:
+                testbench.error.invalid("page_size", context)
+            token = request.page_token
+        size = min(size or 1000, 1000)
+
+        items, prefixes = self.list_object(request, bucket_name, context)
+        # Objects and distinct prefixes share the page limit. A prefix precedes
+        # an object of the same name when includeTrailingDelimiter is set.
+        entries = heapq.merge(
+            ((obj.name, obj.generation, obj) for obj in items),
+            ((prefix, -1, None) for prefix in prefixes),
+        )
+        if token:
+            # Resume by name and generation even if earlier entries changed.
+            try:
+                cursor = base64.b64decode(token, altchars=b"-_", validate=True)
+                generation, name = cursor.decode().split(":", 1)
+                if not name or not (generation == "-1" or generation.isdecimal()):
+                    raise ValueError
+                after = (name, int(generation))
+            except ValueError:
+                testbench.error.invalid("page token", context)
+            entries = (entry for entry in entries if entry[:2] > after)
+
+        page = list(itertools.islice(entries, size + 1))
+        next_token = ""
+        if len(page) > size:
+            page.pop()
+            name, generation, _ = page[-1]
+            cursor = f"{generation}:{name}".encode()
+            next_token = base64.urlsafe_b64encode(cursor).decode()
+        return (
+            [obj for _, _, obj in page if obj is not None],
+            [name for name, _, obj in page if obj is None],
+            next_token,
+        )
 
     def __get_object(
         self,
