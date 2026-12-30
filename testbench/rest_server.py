@@ -611,7 +611,7 @@ def object_delete(bucket_name, object_name):
         preconditions=testbench.common.make_json_preconditions(flask.request),
         context=None,
     )
-    return ""
+    return "", 204
 
 
 @gcs.route("/b/<bucket_name>/o/<path:object_name>")

@@ -371,7 +371,7 @@ class TestTestbenchObjectSpecial(unittest.TestCase):
         blob = json.loads(response.data)
 
         response = self.client.delete("/storage/v1/b/sd-bucket-name/o/sd-restore-obj")
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 204)
 
         response = self.client.post(
             "/storage/v1/b/sd-bucket-name/o/sd-restore-obj/restore?generation="

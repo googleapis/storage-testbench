@@ -115,8 +115,11 @@ class TestTestbenchObjectMetadata(unittest.TestCase):
         self.assertIn("fox.txt", names)
 
         response = self.client.delete("/storage/v1/b/bucket-name/o/fox.txt")
-        self.assertEqual(response.status_code, 200, msg=response.data)
+        self.assertEqual(response.status_code, 204, msg=response.data)
+        self.assertEqual(response.data, b"")
         response = self.client.get("/storage/v1/b/bucket-name/o/fox.txt")
+        self.assertEqual(response.status_code, 404)
+        response = self.client.delete("/storage/v1/b/bucket-name/o/fox.txt")
         self.assertEqual(response.status_code, 404)
 
     def test_delete_with_generation(self):
@@ -140,11 +143,18 @@ class TestTestbenchObjectMetadata(unittest.TestCase):
         )
         rest = json.loads(response.data)
 
+        # A failed precondition must leave the object available for deletion.
+        response = self.client.delete(
+            "/storage/v1/b/bucket-name/o/fox.txt", query_string={"ifGenerationMatch": 0}
+        )
+        self.assertEqual(response.status_code, 412, msg=response.data)
+
         # Delete the object using a generation number
         response = self.client.delete(
             "/storage/v1/b/bucket-name/o/fox.txt?generation=%s" % rest.get("generation")
         )
-        self.assertEqual(response.status_code, 200, msg=response.data)
+        self.assertEqual(response.status_code, 204, msg=response.data)
+        self.assertEqual(response.data, b"")
         response = self.client.get("/storage/v1/b/bucket-name/o/fox.txt")
         self.assertEqual(response.status_code, 404)
 
@@ -277,7 +287,7 @@ class TestTestbenchObjectMetadata(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
 
         response = self.client.delete("/storage/v1/b/sd-bucket-name/o/fox.txt")
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 204)
 
         response = self.client.get(
             "/storage/v1/b/sd-bucket-name/o?softDeleted=true&versions=true"
@@ -327,7 +337,7 @@ class TestTestbenchObjectMetadata(unittest.TestCase):
         generation = json.loads(response.data).get("generation")
 
         response = self.client.delete("/storage/v1/b/sd-bucket-name/o/fox.txt")
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 204)
 
         response = self.client.get(
             "/storage/v1/b/sd-bucket-name/o/fox.txt?softDeleted=true&alt=media"
